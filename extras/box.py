@@ -476,6 +476,7 @@ class Box(BoxRoutingMixin, BoxDryerMixin, BoxCutOffsetMixin):
         self.cut_y = config.getfloat("cut_pos_y", 200.0)
         self.cut_velocity = config.getfloat(
             "cut_velocity", 30000.0, above=0.0)
+        self.cut_strikes = config.getint("cut_strikes", 1, minval=1, maxval=5)
         self.retract_velocity = config.getfloat(
             "retract_velocity", 3000.0, above=0.0)
         self.external_feed_velocity = config.getfloat(
@@ -2284,11 +2285,13 @@ class Box(BoxRoutingMixin, BoxDryerMixin, BoxCutOffsetMixin):
             for attempt in range(3):
                 if attempt:
                     self._info(self.gcode, "Cut retry %d/3" % (attempt + 1))
-                self._service_move(x=cut_x, velocity=self.cut_velocity)
-                toolhead.wait_moves()
-                self._service_move(
-                    x=self.pre_cut_x, velocity=self.travel_velocity)
-                toolhead.wait_moves()
+                # Extra strikes finish a cut the first one left partly joined.
+                for _strike in range(self.cut_strikes):
+                    self._service_move(x=cut_x, velocity=self.cut_velocity)
+                    toolhead.wait_moves()
+                    self._service_move(
+                        x=self.pre_cut_x, velocity=self.travel_velocity)
+                    toolhead.wait_moves()
                 if self._wait_cut_return(1.0):
                     returned = True
                 self._cut_extruder_jog(

@@ -50,6 +50,7 @@ pre_cut_pos_x: 10.0         # X position used before/after the cut stroke
 # cut_pos_x: <unset>        # Cutter X position; normally saved by calibration
 cut_pos_y: 200.0            # Y position used for the cut sequence
 cut_velocity: 30000.0       # Cut move feedrate, mm/min
+cut_strikes: 1              # Cutter strokes per cut (1-5); 2 finishes cuts left partly joined
 pre_cut_cal_pos_x: -5.0     # Starting X position for cut-position calibration
 check_cut_pos_x_max: -5.5   # Highest accepted X hit during cutter check/calibration
 check_cut_pos_x_min: -9.5   # Lowest accepted X hit during cutter check/calibration
