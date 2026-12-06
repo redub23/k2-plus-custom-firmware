@@ -100,6 +100,13 @@ CFS_COMMAND_FATAL_STATUSES = frozenset((
     box_protocol.STATUS_BUFFER_REFILL_STALLED,
     box_protocol.STATUS_BUFFER_REFILL_NO_MOTION,
 ))
+# Momentary replies a retry absorbs; not worth showing as errors.
+CFS_TRANSIENT_STATUSES = frozenset((
+    box_protocol.STATUS_BAD_CRC,
+    box_protocol.STATUS_BUSY,
+    box_protocol.STATUS_SLOT_EVENT,
+))
+
 CFS_ADVISORY_STATUSES = frozenset((
     box_protocol.STATUS_INVALID_PARAM,
     box_protocol.STATUS_BAD_CRC,
@@ -608,6 +615,10 @@ class Box(BoxRoutingMixin, BoxDryerMixin, BoxCutOffsetMixin):
              "Re-scan RS485 bus and enumerate CFS boxes"),
             ("BOX_SYNC_LANES", self.cmd_sync_lanes,
              "Synchronize filament lanes with Moonraker"),
+            ("BOX_ERROR_CLEAR", self.cmd_error_clear,
+             "Clear latched CFS errors (a fault still present reports again)"),
+            ("BOX_ERROR_RESUME_PROCESS", self.cmd_error_resume,
+             "Clear latched CFS errors, then RESUME a paused print"),
         )
         commands += (self._routing_commands() + self._dryer_commands()
                      + self._cut_offset_commands())
@@ -807,8 +818,34 @@ class Box(BoxRoutingMixin, BoxDryerMixin, BoxCutOffsetMixin):
             "filament_sensor_error": snap.filament_sensor_error,
             "load_path": self._load_path_status(snap),
             "recovery": self.change_engine.recovery_status(),
+            "errors": self._errors_status(),
+            "last_error": self.last_fatal_reason,
             "driver_ready": self.drivers_ready,
         }
+
+    def _errors_status(self):
+        """Active CFS faults, one per box, for screens to list and clear."""
+        errors = []
+        for address, key in sorted(self.fault_episodes.items()):
+            code, category = int(key[0]), key[-1]
+            if category == "runout" or code in CFS_TRANSIENT_STATUSES:
+                continue
+            errors.append({
+                "box": int(address),
+                "code": code,
+                "status": box_protocol.status_name(code),
+                "detail": box_protocol.status_detail(code),
+                "severity": category,
+            })
+        for message in self.address_errors:
+            errors.append({
+                "box": None,
+                "code": None,
+                "status": "BUS",
+                "detail": str(message),
+                "severity": "advisory",
+            })
+        return errors
 
     def _slot_statuses(self, snap):
         return [self._slot_status(slot, snap) for slot in self.physical_slots]
@@ -1985,6 +2022,27 @@ class Box(BoxRoutingMixin, BoxDryerMixin, BoxCutOffsetMixin):
     # ------------------------------------------------------------------
     # User-facing diagnostics
     # ------------------------------------------------------------------
+
+    def cmd_error_clear(self, gcmd):
+        """Forget latched CFS faults so the box can be used again.
+
+        Box-side conditions are re-read on the next poll, so a fault that is
+        still physically present reports again; this only clears what was
+        latched. A paused print keeps its recovery plan: resuming still redoes
+        the interrupted change.
+        """
+        cleared = len(self.fault_episodes) + (1 if self.last_fatal_reason else 0)
+        self.fault_episodes.clear()
+        self.last_fatal_reason = None
+        state = self.printer.lookup_object("print_stats").state
+        if state not in ("printing", "paused"):
+            self.change_engine.clear_resume_recovery()
+        self._info(gcmd, "CFS errors cleared (%d)" % (cleared,))
+
+    def cmd_error_resume(self, gcmd):
+        self.cmd_error_clear(gcmd)
+        if self.printer.lookup_object("pause_resume").is_paused:
+            self.gcode.run_script_from_command("RESUME")
 
     def cmd_debug(self, gcmd):
         raw = bool(gcmd.get_int("RAW", 0, minval=0, maxval=1))

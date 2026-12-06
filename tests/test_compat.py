@@ -12,6 +12,7 @@ import ast
 import dataclasses
 import subprocess
 import math
+import types
 import sys
 import unittest
 from pathlib import Path
@@ -347,6 +348,29 @@ class ReleaseFiles(unittest.TestCase):
             [sys.executable, str(ROOT / "scripts" / "release_index.py"),
              "--check"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class BoxErrorStatus(unittest.TestCase):
+    """box.errors lists latched faults and hides transient replies."""
+
+    def test_errors_status(self):
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        import importlib
+        box = importlib.import_module("extras.box")
+        proto = importlib.import_module("extras.box_protocol")
+        fake = types.SimpleNamespace(
+            fault_episodes={
+                1: (proto.STATUS_FEED_TIMEOUT, 3, 0.0, "fatal"),
+                2: (proto.STATUS_BUSY, 3, 0.0, "advisory"),
+                3: (proto.STATUS_RUNOUT, 3, 0.0, "runout"),
+            },
+            address_errors=("bus wedged",))
+        errors = box.Box._errors_status(fake)
+        self.assertEqual([e["box"] for e in errors], [1, None])
+        self.assertEqual(errors[0]["status"], "FEED_TIMEOUT")
+        self.assertEqual(errors[0]["severity"], "fatal")
+        self.assertEqual(errors[1]["detail"], "bus wedged")
 
 
 class FlowCaptureQuality(unittest.TestCase):

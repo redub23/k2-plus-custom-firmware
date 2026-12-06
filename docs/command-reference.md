@@ -33,6 +33,8 @@ Klipper and Cartographer commands remain in their own documentation.
 | `PA_APPLY [MATERIAL=] [FALLBACK=]` | Sets pressure advance from the calibration table for `MATERIAL`, or `FALLBACK` when that material has none. `START_PRINT` calls it unless the slicer passes `PA=`. Without arguments, lists the calibrated values. |
 | `BOX_BUFFER_RETRACT` | Runs the CFS buffer retract phase. |
 | `BOX_DEBUG [RAW=0\|1]` | Prints complete Box, topology, slot, sensor, and RFID diagnostics. |
+| `BOX_ERROR_CLEAR` | Clears latched CFS errors (listed in the `box.errors` status field and on HelixScreen). A fault the box still reports comes back on the next poll. A paused print keeps its recovery plan. |
+| `BOX_ERROR_RESUME_PROCESS` | `BOX_ERROR_CLEAR`, then `RESUME` if a print is paused. |
 | `BOX_RUNOUT_CHECK` | Handles a printhead-sensor runout event. |
 | `PARSE_FLUSH_VOLUMES` | Reads the slicer's flush matrix from the loaded G-code file. |
 | `BOX_SET_ROUTING T0=<slot> [T1=<slot> ...] [MERGE=1]` | Routes slicer tools to physical CFS slots for the current print. `MERGE=1` changes only the named tools (HelixScreen sends one per remapped tool). Cleared when the print ends. |
