@@ -21,6 +21,8 @@ EXTERNAL_PULL_MM = 125.0
 EXTERNAL_FEED_MM = 30.0
 RUNOUT_RETRACT_MM = 3.0
 EXTERNAL_WAIT = 30.0
+# How long an external unload waits for the user to pull the spool's tail out.
+EXTERNAL_REMOVE_WAIT = 300.0
 SENSOR_POLL = 0.1
 TEMP_TOLERANCE = 2.0
 TEMP_POLL = 0.5
@@ -1032,13 +1034,19 @@ class BoxChangeEngine:
             self._check_abort(fault_generation)
             self._relative_extrude(
                 "box_external_pull", -EXTERNAL_PULL_MM, self.box.retract_velocity)
+            if request is None:
+                # Cut and pulled clear of the melt zone: a standalone unload
+                # needs no more heat, and the wait below is on the user.
+                self.gcode.run_script_from_command("M104 S0")
             self.gcode.run_script_from_command(
                 "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
+            self._show_remove_prompt()
             try:
                 self._wait_for_sensor(
-                    gcmd, False, timeout=None,
+                    gcmd, False, timeout=EXTERNAL_REMOVE_WAIT,
                     fault_generation=fault_generation)
             finally:
+                self._end_prompt()
                 self.gcode.run_script_from_command(
                     "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=1")
             self.box.clear_hotend_feed_pending(source)
@@ -1049,6 +1057,22 @@ class BoxChangeEngine:
                 self.box.enable_filament_sensor()
             else:
                 self.box.disable_filament_sensor()
+
+    def _show_remove_prompt(self):
+        # The wait holds the G-code queue, so the prompt carries no button:
+        # pulling the filament out is the only thing that ends it early.
+        for line in (
+                "action:prompt_begin Remove external filament",
+                "action:prompt_text The external filament has been cut. Pull "
+                "the rest of it out of the toolhead from the spool side.",
+                "action:prompt_text The printer continues once the sensor "
+                "reads empty, or gives up after %d minutes."
+                % int(EXTERNAL_REMOVE_WAIT // 60),
+                "action:prompt_show"):
+            self.gcode.respond_info(line, log=False)
+
+    def _end_prompt(self):
+        self.gcode.respond_info("action:prompt_end", log=False)
 
     def _load_external(self, gcmd, source, fault_generation, request):
         temperature = self._purge_temperature(
@@ -1520,7 +1544,10 @@ class BoxChangeEngine:
             self._check_abort(fault_generation)
             now = reactor.monotonic()
             if deadline is not None and now >= deadline:
-                raise RuntimeError("External filament insertion timed out")
+                raise RuntimeError(
+                    "External filament insertion timed out" if detected else
+                    "External filament was not pulled out within %d minutes; "
+                    "pull it out by hand" % int(timeout // 60))
             wake = now + SENSOR_POLL
             reactor.pause(min(wake, deadline) if deadline is not None else wake)
         self._check_abort(fault_generation)

@@ -373,6 +373,52 @@ class BoxErrorStatus(unittest.TestCase):
         self.assertEqual(errors[1]["detail"], "bus wedged")
 
 
+class ExternalUnloadWait(unittest.TestCase):
+    """An external unload never holds the printer forever on the user."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        import importlib
+        self.change = importlib.import_module("extras.box_change")
+
+    def engine(self, detected_after):
+        clock = {"t": 0.0}
+
+        def pause(until):
+            clock["t"] = until
+
+        reactor = types.SimpleNamespace(
+            monotonic=lambda: clock["t"], pause=pause)
+        box = types.SimpleNamespace(
+            filament_detected=lambda: clock["t"] < detected_after)
+        lines = []
+        fake = types.SimpleNamespace(
+            printer=types.SimpleNamespace(get_reactor=lambda: reactor),
+            box=box,
+            _info=lambda gcmd, msg: lines.append(msg),
+            _check_abort=lambda generation: None)
+        return fake, clock
+
+    def test_wait_ends_when_pulled(self):
+        fake, clock = self.engine(detected_after=12.0)
+        self.change.BoxChangeEngine._wait_for_sensor(
+            fake, None, False, self.change.EXTERNAL_REMOVE_WAIT, 0)
+        self.assertGreaterEqual(clock["t"], 12.0)
+
+    def test_wait_gives_up(self):
+        fake, clock = self.engine(detected_after=float("inf"))
+        with self.assertRaisesRegex(RuntimeError, "not pulled out"):
+            self.change.BoxChangeEngine._wait_for_sensor(
+                fake, None, False, self.change.EXTERNAL_REMOVE_WAIT, 0)
+        self.assertLessEqual(
+            clock["t"], self.change.EXTERNAL_REMOVE_WAIT + 1.0)
+
+    def test_unload_waits_with_a_deadline(self):
+        source = (EXTRAS / "box_change.py").read_text()
+        self.assertNotIn("timeout=None", source)
+
+
 class FlowCaptureQuality(unittest.TestCase):
     """The load-cell flow test must refuse to score a garbage capture."""
 
