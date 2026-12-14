@@ -22,7 +22,7 @@ EXTERNAL_FEED_MM = 30.0
 RUNOUT_RETRACT_MM = 3.0
 EXTERNAL_WAIT = 30.0
 # How long an external unload waits for the user to pull the spool's tail out.
-EXTERNAL_REMOVE_WAIT = 300.0
+EXTERNAL_REMOVE_WAIT = 60.0
 SENSOR_POLL = 0.1
 TEMP_TOLERANCE = 2.0
 TEMP_POLL = 0.5
@@ -1023,17 +1023,27 @@ class BoxChangeEngine:
                     self.box.retract_velocity)
                 if request:
                     request.retracted_source = source
+            cut = False
             if request is None or request.cut_source != source:
                 if can_cut:
                     self._check_abort(fault_generation)
                     self._cut_filament(request, force=True)
+                    cut = True
                 if request:
                     request.cut_source = source
+            else:
+                cut = can_cut
             self._check_abort(fault_generation)
             self._move_to_wastebin(request)
             self._check_abort(fault_generation)
-            self._relative_extrude(
-                "box_external_pull", -EXTERNAL_PULL_MM, self.box.retract_velocity)
+            if not cut:
+                # Uncut, the extruder draws the whole strand back out. After a
+                # cut it must not: the gears hold only the stub below the
+                # cutter, and running them back lodges it in the toolhead
+                # sensor. The stub stays for the next load to push out.
+                self._relative_extrude(
+                    "box_external_pull", -EXTERNAL_PULL_MM,
+                    self.box.retract_velocity)
             if request is None:
                 # A standalone unload ends here: cut, pulled clear of the melt
                 # zone, heater off. Pulling the tail out is left to the user
@@ -1564,8 +1574,8 @@ class BoxChangeEngine:
             if deadline is not None and now >= deadline:
                 raise RuntimeError(
                     "External filament insertion timed out" if detected else
-                    "External filament was not pulled out within %d minutes; "
-                    "pull it out by hand" % int(timeout // 60))
+                    "External filament was not pulled out within %d s; "
+                    "pull it out by hand" % int(timeout))
             wake = now + SENSOR_POLL
             reactor.pause(min(wake, deadline) if deadline is not None else wake)
         self._check_abort(fault_generation)

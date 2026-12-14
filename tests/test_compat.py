@@ -436,6 +436,9 @@ class ExternalUnloadWait(unittest.TestCase):
     def test_unload_waits_with_a_deadline(self):
         source = (EXTRAS / "box_change.py").read_text()
         self.assertNotIn("timeout=None", source)
+        # The long extruder pull runs only for an uncut strand.
+        pull = source.index('"box_external_pull"')
+        self.assertIn("if not cut:", source[pull - 400:pull])
 
 
 class FlowCaptureQuality(unittest.TestCase):
