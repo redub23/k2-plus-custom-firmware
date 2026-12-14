@@ -414,6 +414,25 @@ class ExternalUnloadWait(unittest.TestCase):
         self.assertLessEqual(
             clock["t"], self.change.EXTERNAL_REMOVE_WAIT + 1.0)
 
+    def test_remove_prompt_closes_itself(self):
+        timers, lines, state = [], [], {"detected": True}
+        reactor = types.SimpleNamespace(
+            monotonic=lambda: 0.0, NEVER=float("inf"),
+            register_timer=lambda cb, when: timers.append(cb))
+        fake = types.SimpleNamespace(
+            printer=types.SimpleNamespace(get_reactor=lambda: reactor),
+            gcode=types.SimpleNamespace(
+                respond_info=lambda line, log=True: lines.append(line)),
+            box=types.SimpleNamespace(
+                get_filament_sensor_state=lambda: (state["detected"], None)))
+        fake._end_prompt = lambda: self.change.BoxChangeEngine._end_prompt(fake)
+        self.change.BoxChangeEngine._show_remove_prompt(fake)
+        self.assertTrue(any("prompt_footer_button Done" in l for l in lines))
+        self.assertEqual(timers[0](1.0), 1.5)
+        state["detected"] = False
+        self.assertEqual(timers[0](2.0), float("inf"))
+        self.assertEqual(lines[-1], "action:prompt_end")
+
     def test_unload_waits_with_a_deadline(self):
         source = (EXTRAS / "box_change.py").read_text()
         self.assertNotIn("timeout=None", source)

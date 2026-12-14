@@ -1035,20 +1035,27 @@ class BoxChangeEngine:
             self._relative_extrude(
                 "box_external_pull", -EXTERNAL_PULL_MM, self.box.retract_velocity)
             if request is None:
-                # Cut and pulled clear of the melt zone: a standalone unload
-                # needs no more heat, and the wait below is on the user.
+                # A standalone unload ends here: cut, pulled clear of the melt
+                # zone, heater off. Pulling the tail out is left to the user
+                # without holding the G-code queue, so the printer, the screen
+                # and Fluidd stay usable while the reminder is up. The extruder
+                # re-enables on its next move.
                 self.gcode.run_script_from_command("M104 S0")
-            self.gcode.run_script_from_command(
-                "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
-            self._show_remove_prompt()
-            try:
-                self._wait_for_sensor(
-                    gcmd, False, timeout=EXTERNAL_REMOVE_WAIT,
-                    fault_generation=fault_generation)
-            finally:
-                self._end_prompt()
                 self.gcode.run_script_from_command(
-                    "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=1")
+                    "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
+                if self.box.filament_detected():
+                    self._show_remove_prompt()
+            else:
+                # A change continues into a load, which needs the path clear.
+                self.gcode.run_script_from_command(
+                    "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
+                try:
+                    self._wait_for_sensor(
+                        gcmd, False, timeout=EXTERNAL_REMOVE_WAIT,
+                        fault_generation=fault_generation)
+                finally:
+                    self.gcode.run_script_from_command(
+                        "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=1")
             self.box.clear_hotend_feed_pending(source)
             self._clear_active_spool(source)
             success = True
@@ -1059,17 +1066,28 @@ class BoxChangeEngine:
                 self.box.disable_filament_sensor()
 
     def _show_remove_prompt(self):
-        # The wait holds the G-code queue, so the prompt carries no button:
-        # pulling the filament out is the only thing that ends it early.
+        # Nothing waits on this prompt: Done closes it, and so does the
+        # toolhead sensor reading empty, polled for a few minutes.
         for line in (
                 "action:prompt_begin Remove external filament",
                 "action:prompt_text The external filament has been cut. Pull "
                 "the rest of it out of the toolhead from the spool side.",
-                "action:prompt_text The printer continues once the sensor "
-                "reads empty, or gives up after %d minutes."
-                % int(EXTERNAL_REMOVE_WAIT // 60),
+                "action:prompt_footer_button Done|"
+                "RESPOND TYPE=command MSG=action:prompt_end|primary",
                 "action:prompt_show"):
             self.gcode.respond_info(line, log=False)
+        reactor = self.printer.get_reactor()
+        deadline = reactor.monotonic() + EXTERNAL_REMOVE_WAIT
+
+        def poll(eventtime):
+            detected, error = self.box.get_filament_sensor_state()
+            if error is None and detected and eventtime < deadline:
+                return eventtime + 0.5
+            if error is None and not detected:
+                self._end_prompt()
+            return reactor.NEVER
+
+        reactor.register_timer(poll, reactor.monotonic() + 0.5)
 
     def _end_prompt(self):
         self.gcode.respond_info("action:prompt_end", log=False)
