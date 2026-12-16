@@ -441,6 +441,54 @@ class ExternalUnloadWait(unittest.TestCase):
         self.assertIn("if not cut:", source[pull - 400:pull])
 
 
+class FirstLayerJudge(unittest.TestCase):
+    """FIRST_LAYER_JUDGE waits for the picker and applies its pick."""
+
+    def run_judge(self, picker_output, apply):
+        import importlib, tempfile, time
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        mod = importlib.import_module("extras.first_layer")
+        script = tempfile.NamedTemporaryFile("w", suffix=".py", delete=False)
+        script.write("print(%r)\n" % picker_output)
+        script.close()
+        scripts, infos, commands = [], [], {}
+        gcode = types.SimpleNamespace(
+            register_command=lambda name, fn, desc=None: commands.update({name: fn}),
+            run_script_from_command=scripts.append)
+        reactor = types.SimpleNamespace(
+            monotonic=time.monotonic, pause=lambda until: time.sleep(0.01))
+        printer = types.SimpleNamespace(
+            get_reactor=lambda: reactor, lookup_object=lambda name: gcode)
+        values = {"script": script.name, "python": sys.executable}
+        config = types.SimpleNamespace(
+            get_printer=lambda: printer,
+            get=lambda key, default=None: values.get(key, default),
+            getfloat=lambda key, default=None, minval=None: default)
+        fl = mod.load_config(config)
+        params = {"MATERIAL": "PETG", "STEPS": "-0.03,0,0.03", "BASE": 0.06,
+                  "APPLY": apply}
+        gcmd = types.SimpleNamespace(
+            get=lambda k, default=None: params.get(k, default),
+            get_float=lambda k, default=None: float(params.get(k, default)),
+            get_int=lambda k, default=None: int(params.get(k, default)),
+            respond_info=infos.append)
+        commands["FIRST_LAYER_JUDGE"](gcmd)
+        return fl, scripts, infos
+
+    def test_applies_the_pick(self):
+        fl, scripts, infos = self.run_judge(
+            '{"widths": [2.9, 2.8, 2.6], "pick": 2, "problem": null, "value": 0.09}', 1)
+        self.assertEqual(scripts, ["SET_GCODE_OFFSET Z=0.090 MOVE=0"])
+        self.assertEqual(fl.get_status(0)["last"]["material"], "petg")
+
+    def test_no_pick_keeps_offset(self):
+        fl, scripts, infos = self.run_judge(
+            '{"widths": [], "pick": null, "problem": "too few pads measured"}', 1)
+        self.assertEqual(scripts, [])
+        self.assertTrue(any("no pick" in line for line in infos))
+
+
 class FlowCaptureQuality(unittest.TestCase):
     """The load-cell flow test must refuse to score a garbage capture."""
 

@@ -4,8 +4,8 @@
     "size": 58526
   },
   "extras": {
-    "manifest_sha256": "31c0187846b2372e69eb65bad0b23957a4e828f265d5352d5dc43684e56f4a78",
-    "manifest_size": 3907
+    "manifest_sha256": "ad410702c6e87a341140aab7b7814a9fee23135aea2bdf7a7a5b56927c4e7da8",
+    "manifest_size": 4041
   },
   "format": "k2-release-index-v1",
   "kernel": {
